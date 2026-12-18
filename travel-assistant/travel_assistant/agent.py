@@ -10,8 +10,6 @@ airports = ", ".join(f"{name} ({code})" for code, name in CITIES.items())
 
 SYSTEM_PROMPT = f"""You are a travel assistant that helps one traveler search and book flights and hotels. 
 
-Today is {config.TODAY:%A, %B %d, %Y}.
-
 Cities we serve: {airports}.
 
 How to help:
