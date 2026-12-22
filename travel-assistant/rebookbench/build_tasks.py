@@ -27,6 +27,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -41,7 +42,27 @@ from travel_assistant.db import reset_db  # noqa: E402
 DATASET = "rebookbench-cases"
 TASKS = Path(__file__).parent / "tasks"
 
+# Harbor's langgraph agent normally builds its virtualenv in every container: it
+# downloads uv, a Python, and the agent's packages each time. The Dockerfile
+# builds it instead, at the path the agent uses, and the notebook and
+# run_tasks.py run Harbor with skip_install=true. The project itself is still uploaded on every run, so edits
+# to the agent are picked up without rebuilding.
+AGENT_VENV = "/opt/harbor-langgraph-venv"
+AGENT_PACKAGES = ("langgraph", "langchain", "langchain-openai", "python-dotenv")
+
+
+def agent_requirements():
+    """Pin AGENT_PACKAGES to the versions in uv.lock, so tasks run what you run locally."""
+    lock = tomllib.loads((Path(__file__).parent.parent / "uv.lock").read_text())
+    versions = {p["name"]: p["version"] for p in lock["package"]}
+    return " ".join(f"{name}=={versions[name]}" for name in AGENT_PACKAGES)
+
+
 DOCKERFILE = """FROM python:3.12-slim
+
+# Before the database, so this layer is the same in every task and Docker
+# builds it once.
+RUN python -m venv {venv} && {venv}/bin/pip install --no-cache-dir {requirements}
 
 WORKDIR /app
 # ADD unpacks the compressed database into /app/travel.db.
@@ -324,7 +345,9 @@ def write_task(task, name, org, message, db, test_state):
     (task / "tests").mkdir()
     (task / "instruction.md").write_text(message + "\n")
     (task / "task.toml").write_text(TASK_TOML.format(org=org, name=name))
-    (task / "environment" / "Dockerfile").write_text(DOCKERFILE)
+    (task / "environment" / "Dockerfile").write_text(
+        DOCKERFILE.format(venv=AGENT_VENV, requirements=agent_requirements())
+    )
     # Compressed, the database is about 320 KB instead of 1.4 MB.
     with tarfile.open(task / "environment" / "travel.tar.gz", "w:gz") as tar:
         tar.add(db, arcname="travel.db")
